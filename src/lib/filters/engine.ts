@@ -1,5 +1,6 @@
 export type FilterType = 
   | 'none' 
+  | 'doll_glam'
   | 'beauty' 
   | 'glow' 
   | 'hearts' 
@@ -19,7 +20,7 @@ export class VideoFilterProcessor {
   private ctx: CanvasRenderingContext2D | null;
   private video: HTMLVideoElement | null = null;
   private animationId: number | null = null;
-  private settings: FilterSettings = { filter: 'beauty', intensity: 70, brightness: 55 };
+  private settings: FilterSettings = { filter: 'doll_glam', intensity: 75, brightness: 55 };
   private heartParticles: Array<{ x: number; y: number; size: number; speedY: number; opacity: number }> = [];
 
   constructor() {
@@ -58,29 +59,103 @@ export class VideoFilterProcessor {
         const height = this.canvas.height;
 
         this.ctx.save();
-        // Base camera render
+        // Base camera frame
         this.ctx.drawImage(this.video, 0, 0, width, height);
 
         // Brightness & Exposure adjustments
         const brightVal = (this.settings.brightness - 50) * 1.2;
         if (brightVal !== 0) {
-          this.ctx.fillStyle = brightVal > 0 ? `rgba(255, 255, 255, ${brightVal / 100})` : `rgba(0, 0, 0, ${Math.abs(brightVal) / 100})`;
+          this.ctx.fillStyle = brightVal > 0 
+            ? `rgba(255, 255, 255, ${brightVal / 100})` 
+            : `rgba(0, 0, 0, ${Math.abs(brightVal) / 100})`;
           this.ctx.fillRect(0, 0, width, height);
         }
 
-        // Apply filter types
         const strength = this.settings.intensity / 100;
 
         switch (this.settings.filter) {
+          case 'doll_glam': {
+            // 1. Porcelain White & Clear Skin Smoothing
+            this.ctx.globalAlpha = strength * 0.52;
+            this.ctx.filter = `blur(${Math.round(strength * 7)}px) brightness(1.14) contrast(0.96) saturate(1.08)`;
+            this.ctx.drawImage(this.canvas, 0, 0, width, height);
+            this.ctx.filter = 'none';
+
+            // Porcelain milk wash (evens out skin tone without flattening)
+            this.ctx.globalCompositeOperation = 'soft-light';
+            this.ctx.fillStyle = `rgba(255, 250, 245, ${strength * 0.35})`;
+            this.ctx.fillRect(0, 0, width, height);
+
+            // 2. Soft Rosy Cheek Blush
+            this.ctx.globalCompositeOperation = 'screen';
+            const cheekY = height * 0.56;
+            const leftCheekX = width * 0.36;
+            const rightCheekX = width * 0.64;
+            const blushRadius = width * 0.16;
+
+            [leftCheekX, rightCheekX].forEach((cx) => {
+              const blushGrad = this.ctx!.createRadialGradient(cx, cheekY, 4, cx, cheekY, blushRadius);
+              blushGrad.addColorStop(0, `rgba(255, 130, 165, ${0.45 * strength})`);
+              blushGrad.addColorStop(0.5, `rgba(255, 175, 195, ${0.22 * strength})`);
+              blushGrad.addColorStop(1, 'rgba(255, 190, 205, 0)');
+              this.ctx!.fillStyle = blushGrad;
+              this.ctx!.beginPath();
+              this.ctx!.arc(cx, cheekY, blushRadius, 0, Math.PI * 2);
+              this.ctx!.fill();
+            });
+
+            // 3. Pink Glossy Lips
+            const lipX = width * 0.5;
+            const lipY = height * 0.69;
+            const lipRx = width * 0.11;
+            const lipRy = height * 0.045;
+
+            const lipGrad = this.ctx.createRadialGradient(lipX, lipY, 2, lipX, lipY, lipRx);
+            lipGrad.addColorStop(0, `rgba(255, 105, 145, ${0.48 * strength})`);
+            lipGrad.addColorStop(0.6, `rgba(255, 140, 170, ${0.28 * strength})`);
+            lipGrad.addColorStop(1, 'rgba(255, 150, 180, 0)');
+            this.ctx.fillStyle = lipGrad;
+            this.ctx.beginPath();
+            this.ctx.ellipse(lipX, lipY, lipRx, lipRy, 0, 0, Math.PI * 2);
+            this.ctx.fill();
+
+            // Lip glossy highlight
+            this.ctx.fillStyle = `rgba(255, 255, 255, ${0.4 * strength})`;
+            this.ctx.beginPath();
+            this.ctx.ellipse(lipX, lipY - 2, lipRx * 0.35, lipRy * 0.25, 0, 0, Math.PI * 2);
+            this.ctx.fill();
+
+            // 4. Light Eyes & Iris Radiance Sparkle
+            const eyeY = height * 0.44;
+            [width * 0.37, width * 0.63].forEach((ex) => {
+              const eyeGrad = this.ctx!.createRadialGradient(ex, eyeY, 1, ex, eyeY, width * 0.05);
+              eyeGrad.addColorStop(0, `rgba(240, 248, 255, ${0.42 * strength})`);
+              eyeGrad.addColorStop(0.7, `rgba(200, 230, 255, ${0.18 * strength})`);
+              eyeGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+              this.ctx!.fillStyle = eyeGrad;
+              this.ctx!.beginPath();
+              this.ctx!.arc(ex, eyeY, width * 0.05, 0, Math.PI * 2);
+              this.ctx!.fill();
+            });
+
+            // 5. Light Hair Ambient Radiance Glow
+            const hairHalo = this.ctx.createRadialGradient(width * 0.5, height * 0.25, width * 0.2, width * 0.5, height * 0.25, width * 0.55);
+            hairHalo.addColorStop(0, `rgba(255, 245, 230, ${0.25 * strength})`);
+            hairHalo.addColorStop(1, 'rgba(255, 220, 240, 0)');
+            this.ctx.fillStyle = hairHalo;
+            this.ctx.fillRect(0, 0, width, height * 0.5);
+
+            this.ctx.globalCompositeOperation = 'source-over';
+            this.ctx.globalAlpha = 1.0;
+            break;
+          }
           case 'beauty':
           case 'glow': {
-            // Soft-focus beauty blur blend
             this.ctx.globalAlpha = strength * 0.45;
             this.ctx.filter = `blur(${Math.round(strength * 8)}px) brightness(1.08) contrast(0.95)`;
             this.ctx.drawImage(this.canvas, 0, 0, width, height);
             this.ctx.filter = 'none';
 
-            // Delicate pink tint for warmth
             this.ctx.fillStyle = `rgba(255, 192, 203, ${strength * 0.12})`;
             this.ctx.fillRect(0, 0, width, height);
             break;
@@ -99,7 +174,6 @@ export class VideoFilterProcessor {
             break;
           }
           case 'hearts': {
-            // Gentle romantic floating hearts
             this.ctx.fillStyle = 'rgba(255, 105, 180, 0.85)';
             this.heartParticles.forEach((p) => {
               p.y -= p.speedY;
@@ -193,4 +267,3 @@ export class VideoFilterProcessor {
     }
   }
 }
-
