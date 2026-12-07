@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { VideoFilterProcessor, type FilterType, type FilterSettings } from '@/lib/filters/engine';
-import { Sparkles, Camera, Sliders, Sun, Heart, X, Video } from 'lucide-react';
+import { Sparkles, Camera, Sliders, Sun, X, Video } from 'lucide-react';
 
 interface PreCallStudioProps {
   onStartCall: (processedStream: MediaStream, initialSettings: FilterSettings) => void;
@@ -9,6 +9,7 @@ interface PreCallStudioProps {
 }
 
 const FILTERS: Array<{ id: FilterType; label: string; icon: string }> = [
+  { id: 'doll_glam', label: 'Doll Glam ♡', icon: '🎀' },
   { id: 'beauty', label: 'Beauty Smooth', icon: '✨' },
   { id: 'glow', label: 'Soft Glow', icon: '🌸' },
   { id: 'hearts', label: 'Floating Hearts', icon: '💖' },
@@ -25,8 +26,8 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
   const processorRef = useRef<VideoFilterProcessor | null>(null);
   const processedStreamRef = useRef<MediaStream | null>(null);
 
-  const [activeFilter, setActiveFilter] = useState<FilterType>('beauty');
-  const [intensity, setIntensity] = useState(70);
+  const [activeFilter, setActiveFilter] = useState<FilterType>('doll_glam');
+  const [intensity, setIntensity] = useState(80);
   const [brightness, setBrightness] = useState(55);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [showSliders, setShowSliders] = useState(false);
@@ -53,7 +54,6 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
           const filteredStream = proc.start(rawVideoRef.current);
           processedStreamRef.current = filteredStream;
 
-          // Render filtered stream to preview canvas
           const previewVideo = document.createElement('video');
           previewVideo.srcObject = filteredStream;
           previewVideo.muted = true;
@@ -108,7 +108,6 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black text-white">
-      {/* Hidden raw camera element */}
       <video ref={rawVideoRef} playsInline muted className="hidden" />
 
       {/* Fullscreen Filtered Preview */}
@@ -147,12 +146,12 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
           </div>
         </div>
 
-        {/* Adjustment Sliders Drawer */}
+        {/* Slider Adjustment Drawer */}
         {showSliders && (
           <div className="absolute top-20 right-4 z-20 w-64 rounded-3xl bg-black/70 p-4 backdrop-blur-lg border border-white/10 space-y-4">
             <div>
               <div className="flex justify-between text-xs text-rose-200 mb-1">
-                <span className="flex items-center gap-1"><Sparkles className="h-3 w-3" /> Filter Intensity</span>
+                <span className="flex items-center gap-1"><Sparkles className="h-3 w-3" /> Porcelain Glow</span>
                 <span>{intensity}%</span>
               </div>
               <input
@@ -184,7 +183,6 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
 
       {/* Filter Carousel and Call Initiation */}
       <div className="bg-linear-to-t from-black via-black/80 to-transparent pb-8 pt-4 px-4 space-y-4">
-        {/* Horizontal Filter Swiper */}
         <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none px-2">
           {FILTERS.map((f) => {
             const isSelected = activeFilter === f.id;
@@ -211,7 +209,6 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
           })}
         </div>
 
-        {/* Start Call Button */}
         <button
           onClick={handleCall}
           className="w-full flex items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-rose-500 to-pink-500 py-4 font-semibold text-white shadow-lg shadow-rose-500/30 active:scale-[0.98] transition"
@@ -222,5 +219,5 @@ export function PreCallStudio({ onStartCall, onCancel, partnerName }: PreCallStu
       </div>
     </div>
   );
-  }
-    
+      }
+              
