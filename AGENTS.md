@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Sign-in uses two fixed accounts (src/lib/accounts.ts); accounts are created server-side on first sign-in. Why: the app is for exactly two people.
+- LiveKit tokens are minted only in src/lib/livekit.server.ts behind requireSupabaseAuth. Why: keep the API secret server-side.
+- Empty folders hold a .gitkeep so they survive in git until filled.
