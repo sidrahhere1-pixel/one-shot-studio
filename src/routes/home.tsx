@@ -7,7 +7,7 @@ import { getCallToken } from '@/lib/livekit.functions';
 import { PreCallStudio } from '@/components/call/PreCallStudio';
 import { CallRoom } from '@/components/call/CallRoom';
 import { type FilterSettings } from '@/lib/filters/engine';
-import { Video, Heart, Sparkles, LogOut } from 'lucide-react';
+import { Video, Phone, Heart, Sparkles, LogOut } from 'lucide-react';
 
 export const Route = createFileRoute('/home')({
   head: () => ({ meta: [{ title: 'Home · JUST US ♡' }, { name: 'robots', content: 'noindex' }] }),
@@ -21,6 +21,7 @@ function Home() {
 
   const [inStudio, setInStudio] = useState(false);
   const [inCall, setInCall] = useState(false);
+  const [callType, setCallType] = useState<'video' | 'voice'>('video');
   const [livekitData, setLivekitData] = useState<{ token: string; url: string } | null>(null);
   const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
   const [settings, setSettings] = useState<FilterSettings | undefined>(undefined);
@@ -31,10 +32,11 @@ function Home() {
     if (!loading && !session) navigate({ to: '/' });
   }, [loading, session, navigate]);
 
-  async function handleStartCall(stream: MediaStream, initialSettings: FilterSettings) {
+  async function handleStartVideoCall(stream: MediaStream, initialSettings: FilterSettings) {
     setActiveStream(stream);
     setSettings(initialSettings);
     setInStudio(false);
+    setCallType('video');
 
     const res = await tokenFn();
     if ('token' in res && res.url) {
@@ -42,6 +44,17 @@ function Home() {
       setInCall(true);
     } else {
       alert(res.error || 'Could not connect call');
+    }
+  }
+
+  async function handleStartVoiceCall() {
+    setCallType('voice');
+    const res = await tokenFn();
+    if ('token' in res && res.url) {
+      setLivekitData({ token: res.token, url: res.url });
+      setInCall(true);
+    } else {
+      alert(res.error || 'Could not connect voice call');
     }
   }
 
@@ -71,7 +84,7 @@ function Home() {
         </button>
       </header>
 
-      {/* Couple Profile Cards */}
+      {/* Couple Profile Card & Actions */}
       <div className="w-full max-w-sm space-y-4 my-auto">
         <div className="rounded-3xl bg-white/70 p-6 shadow-xl backdrop-blur-md border border-white/50 text-center">
           <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-linear-to-tr from-rose-400 to-pink-300 text-3xl shadow-md text-white">
@@ -91,29 +104,43 @@ function Home() {
         >
           <div className="flex items-center justify-center gap-3 font-semibold text-lg">
             <Video className="h-6 w-6" />
-            <span>Call {partnerName} ♡</span>
+            <span>Video Call {partnerName} ♡</span>
           </div>
           <p className="mt-1 text-center text-xs text-rose-100 flex items-center justify-center gap-1">
-            <Sparkles className="h-3 w-3" /> Opens Beauty Studio with live filters
+            <Sparkles className="h-3 w-3" /> Doll Glam & Beauty Studio
+          </p>
+        </button>
+
+        {/* Voice Call Trigger */}
+        <button
+          onClick={handleStartVoiceCall}
+          className="group relative w-full overflow-hidden rounded-3xl bg-white/80 p-4 text-rose-600 shadow-md backdrop-blur-md border border-white/60 transition active:scale-[0.98] hover:bg-white"
+        >
+          <div className="flex items-center justify-center gap-3 font-semibold text-base">
+            <Phone className="h-5 w-5 text-rose-500" />
+            <span>Voice Call {partnerName} ♡</span>
+          </div>
+          <p className="mt-0.5 text-center text-xs text-rose-400">
+            Audio-only crystal clear line
           </p>
         </button>
       </div>
 
       {/* Footer */}
       <footer className="text-xs text-rose-400 font-medium">
-        Private room strictly for {name} & {partnerName} ♡
+        Private line strictly for {name} & {partnerName} ♡
       </footer>
 
-      {/* Studio Overlay Modal */}
+      {/* Pre-Call Studio Overlay */}
       {inStudio && (
         <PreCallStudio
           partnerName={partnerName}
-          onStartCall={handleStartCall}
+          onStartCall={handleStartVideoCall}
           onCancel={() => setInStudio(false)}
         />
       )}
 
-      {/* Active Call Room */}
+      {/* Active Call Room (Video or Voice) */}
       {inCall && livekitData && (
         <CallRoom
           token={livekitData.token}
@@ -121,9 +148,10 @@ function Home() {
           initialStream={activeStream}
           initialSettings={settings}
           partnerName={partnerName}
+          callType={callType}
           onEndCall={handleEndCall}
         />
       )}
     </main>
   );
-      }
+          }
