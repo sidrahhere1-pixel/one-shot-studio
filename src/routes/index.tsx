@@ -7,7 +7,16 @@ import { prepareSignIn } from "@/lib/auth.functions";
 import { useAuth } from "@/hooks/use-auth";
 
 export const Route = createFileRoute("/")({
-  head: () => ({ meta: [{ title: "JUST US ♡" }, { name: "description", content: "A private space for two." }] }),
+  head: () => ({
+    meta: [
+      { title: "Just Us · a private line for two" },
+      { name: "description", content: "A private voice line and chat for two." },
+      { property: "og:title", content: "Just Us" },
+      { property: "og:description", content: "A private voice line and chat for two." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Login,
 });
 
@@ -40,33 +49,40 @@ function Login() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-linear-to-b from-rose-100 to-pink-200 px-6">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-3xl bg-white/80 p-8 shadow-xl backdrop-blur">
-        <h1 className="text-center text-4xl font-bold tracking-tight text-rose-600">JUST US ♡</h1>
-        <p className="mt-2 text-center text-sm text-rose-400">Who's here?</p>
+    <main className="flex min-h-dvh items-center justify-center bg-dusk px-6">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-3xl border border-border bg-card/80 p-8 shadow-glow backdrop-blur-md">
+        <div className="mx-auto grid size-14 place-items-center rounded-full bg-rose-glow text-2xl">♡</div>
+        <h1 className="mt-4 text-center font-display text-4xl font-semibold">Just Us</h1>
+        <p className="mt-2 text-center text-sm text-muted-foreground">Who's here?</p>
         <div className="mt-6 grid grid-cols-2 gap-3">
           {ACCOUNTS.map((a) => (
             <button
               type="button"
               key={a.name}
               onClick={() => setName(a.name)}
-              className={`rounded-2xl py-3 font-semibold transition ${name === a.name ? "bg-rose-500 text-white" : "bg-rose-50 text-rose-500"}`}
+              aria-pressed={name === a.name}
+              className={`rounded-2xl py-3 font-semibold transition ${name === a.name ? "bg-rose-glow text-primary-foreground" : "bg-secondary text-muted-foreground"}`}
             >
               {a.name}
             </button>
           ))}
         </div>
-        <label className="mt-6 block text-sm text-rose-500" htmlFor="pw">Password</label>
+        <label className="mt-6 block text-sm text-muted-foreground" htmlFor="pw">
+          Password
+        </label>
         <input
           id="pw"
           type="password"
           inputMode="numeric"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="mt-1 w-full rounded-2xl border border-rose-200 bg-white px-4 py-3 outline-hidden focus:border-rose-400"
+          className="mt-1 w-full rounded-2xl border border-input bg-background px-4 py-3 text-base outline-hidden focus:border-ring"
         />
-        {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
-        <button disabled={busy} className="mt-6 w-full rounded-2xl bg-rose-500 py-3 font-semibold text-white disabled:opacity-60">
+        {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+        <button
+          disabled={busy}
+          className="mt-6 w-full rounded-2xl bg-rose-glow py-3 font-semibold text-primary-foreground shadow-glow disabled:opacity-60"
+        >
           {busy ? "Opening…" : "Enter"}
         </button>
       </form>

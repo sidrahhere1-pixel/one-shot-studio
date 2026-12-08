@@ -1,198 +1,251 @@
-import { useEffect, useRef, useState } from 'react';
-import { Room, RoomEvent, type RemoteParticipant, type RemoteTrack } from 'livekit-client';
-import { Mic, MicOff, PhoneOff, Volume2, VolumeX, Minimize2 } from 'lucide-react';
+import { useEffect, useRef, useState } from "react";
+import { AudioPresets, Room, RoomEvent, Track, type RemoteTrack } from "livekit-client";
+import { ChevronDown, Maximize2, Mic, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export type CallEndReason = "hangup" | "partner_left" | "no_answer" | "failed";
+const RING_TIMEOUT_MS = 45_000;
 
 interface VoiceCallRoomProps {
   token: string;
   serverUrl: string;
   partnerName: string;
-  onEndCall: () => void;
-  isMinimized: boolean;
+  partnerEmoji: string;
+  minimized: boolean;
   onToggleMinimize: () => void;
+  onEnd: (reason: CallEndReason, seconds: number) => void;
 }
 
-export function VoiceCallRoom({
-  token,
-  serverUrl,
-  partnerName,
-  onEndCall,
-  isMinimized,
-  onToggleMinimize,
-}: VoiceCallRoomProps) {
-  const [room, setRoom] = useState<Room | null>(null);
-  const [remoteParticipant, setRemoteParticipant] = useState<RemoteParticipant | null>(null);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
-  const [callDuration, setCallDuration] = useState(0);
+export function formatDuration(secs: number) {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+}
 
-  const remoteAudioRef = useRef<HTMLAudioElement>(null);
+export function VoiceCallRoom(props: VoiceCallRoomProps) {
+  const { token, serverUrl, partnerName, partnerEmoji, minimized, onToggleMinimize } = props;
+  const roomRef = useRef<Room | null>(null);
+  const audioHost = useRef<HTMLDivElement>(null);
+  const onEndRef = useRef(props.onEnd);
+  onEndRef.current = props.onEnd;
+  const secondsRef = useRef(0);
 
-  useEffect(() => {
-    const timer = setInterval(() => setCallDuration((d) => d + 1), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const formatTime = (secs: number) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
+  const [partnerHere, setPartnerHere] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [soundOff, setSoundOff] = useState(false);
+  const [needsTap, setNeedsTap] = useState(false);
+  const [micBlocked, setMicBlocked] = useState(false);
+  const [partnerSpeaking, setPartnerSpeaking] = useState(false);
+  const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
-    const lkRoom = new Room({
-      adaptiveStream: true,
-      dynacast: true,
-      audioCaptureDefaults: {
-        autoGainControl: true,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
+    let closed = false;
+    const room = new Room({
+      // Voice only: clear mono speech, with echo and background noise removed on each phone.
+      audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      publishDefaults: { audioPreset: AudioPresets.music, dtx: true, red: true },
+      disconnectOnPageLeave: true,
     });
+    roomRef.current = room;
+    const end = (reason: CallEndReason) => {
+      if (closed) return;
+      closed = true;
+      void room.disconnect();
+      onEndRef.current(reason, secondsRef.current);
+    };
 
-    async function connect() {
+    room
+      .on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+        if (track.kind !== Track.Kind.Audio) return;
+        const el = track.attach();
+        audioHost.current?.appendChild(el);
+      })
+      .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+        track.detach().forEach((el) => el.remove());
+      })
+      .on(RoomEvent.ParticipantConnected, () => setPartnerHere(true))
+      .on(RoomEvent.ParticipantDisconnected, () => end("partner_left"))
+      .on(RoomEvent.Reconnecting, () => setReconnecting(true))
+      .on(RoomEvent.Reconnected, () => setReconnecting(false))
+      .on(RoomEvent.Disconnected, () => end("failed"))
+      .on(RoomEvent.AudioPlaybackStatusChanged, () => setNeedsTap(!room.canPlaybackAudio))
+      .on(RoomEvent.ActiveSpeakersChanged, (speakers) =>
+        setPartnerSpeaking(speakers.some((p) => p.identity !== room.localParticipant.identity)),
+      );
+
+    (async () => {
       try {
-        await lkRoom.connect(serverUrl, token);
-        setRoom(lkRoom);
-        await lkRoom.localParticipant.setMicrophoneEnabled(true);
-
-        lkRoom.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _, participant: RemoteParticipant) => {
-          setRemoteParticipant(participant);
-          if (track.kind === 'audio' && remoteAudioRef.current) {
-            track.attach(remoteAudioRef.current);
-          }
-        });
-
-        lkRoom.on(RoomEvent.ParticipantDisconnected, () => {
-          onEndCall();
-        });
+        await room.connect(serverUrl, token);
+        if (closed) return;
+        if (room.remoteParticipants.size > 0) setPartnerHere(true);
+        void room.startAudio().catch(() => setNeedsTap(true));
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true);
+        } catch (err) {
+          console.error("Microphone unavailable", err);
+          setMicBlocked(true);
+        }
       } catch (err) {
-        console.error('Voice call error:', err);
+        console.error("Voice call failed to connect", err);
+        end("failed");
       }
-    }
-
-    connect();
+    })();
 
     return () => {
-      lkRoom.disconnect();
+      closed = true;
+      void room.disconnect();
+      roomRef.current = null;
     };
   }, [token, serverUrl]);
 
+  // Timer runs once you're both on the line; give up ringing after a while.
+  useEffect(() => {
+    if (partnerHere) {
+      const t = setInterval(() => setSeconds((s) => (secondsRef.current = s + 1)), 1000);
+      return () => clearInterval(t);
+    }
+    const t = setTimeout(() => {
+      void roomRef.current?.disconnect();
+      onEndRef.current("no_answer", 0);
+    }, RING_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [partnerHere]);
+
   async function toggleMic() {
-    if (room) {
-      const next = !isMuted;
-      await room.localParticipant.setMicrophoneEnabled(!next);
-      setIsMuted(next);
+    const room = roomRef.current;
+    if (!room) return;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(muted);
+      setMuted(!muted);
+      setMicBlocked(false);
+    } catch {
+      setMicBlocked(true);
     }
   }
 
-  function toggleSpeaker() {
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.muted = !isSpeakerMuted;
-      setIsSpeakerMuted(!isSpeakerMuted);
-    }
+  function toggleSound() {
+    const next = !soundOff;
+    roomRef.current?.remoteParticipants.forEach((p) => p.setVolume(next ? 0 : 1));
+    setSoundOff(next);
   }
+
+  function hangUp() {
+    void roomRef.current?.disconnect();
+    onEndRef.current("hangup", secondsRef.current);
+  }
+
+  const status = micBlocked
+    ? "Allow the microphone to be heard"
+    : reconnecting
+      ? "Reconnecting…"
+      : partnerHere
+        ? formatDuration(seconds)
+        : `Ringing ${partnerName}…`;
+
+  const roundBtn = "grid place-items-center rounded-full transition active:scale-95";
 
   return (
     <>
-      <audio ref={remoteAudioRef} autoPlay />
+      <div ref={audioHost} className="hidden" />
 
-      {/* Minimized Floating Call Bar */}
-      {isMinimized ? (
-        <div className="fixed top-4 left-4 right-4 z-50 flex items-center justify-between rounded-2xl bg-rose-950/90 border border-rose-500/30 px-4 py-3 backdrop-blur-md shadow-xl text-rose-100">
-          <div className="flex items-center gap-3">
-            <span className="relative flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-            </span>
-            <div>
-              <p className="text-xs font-semibold">{partnerName}</p>
-              <p className="text-[10px] text-rose-300/80">{formatTime(callDuration)}</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={toggleMic}
-              className={`p-2 rounded-full ${isMuted ? 'bg-red-500/80 text-white' : 'bg-white/10 text-rose-200'}`}
-            >
-              {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-            </button>
-            <button
-              onClick={onToggleMinimize}
-              className="p-2 rounded-full bg-white/10 text-rose-200 hover:bg-white/20"
-              title="Expand call"
-            >
-              <Minimize2 className="h-4 w-4 rotate-180" />
-            </button>
-            <button
-              onClick={onEndCall}
-              className="p-2 rounded-full bg-red-600 text-white hover:bg-red-700"
-              title="End call"
-            >
-              <PhoneOff className="h-4 w-4" />
-            </button>
-          </div>
+      {minimized ? (
+        <div className="fixed inset-x-3 top-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-full border border-border bg-card/95 py-2 pr-2 pl-4 shadow-glow backdrop-blur-md">
+          <span className={cn("size-2.5 shrink-0 rounded-full", partnerHere ? "bg-success" : "animate-pulse bg-accent")} />
+          <button onClick={onToggleMinimize} className="min-w-0 flex-1 text-left">
+            <p className="truncate text-sm font-semibold">{partnerName}</p>
+            <p className="truncate text-xs text-muted-foreground">{status}</p>
+          </button>
+          <button
+            onClick={toggleMic}
+            aria-label={muted ? "Unmute" : "Mute"}
+            className={cn(roundBtn, "size-9 shrink-0", muted ? "bg-foreground text-background" : "bg-secondary")}
+          >
+            {muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+          </button>
+          <button onClick={onToggleMinimize} aria-label="Open call" className={cn(roundBtn, "size-9 shrink-0 bg-secondary")}>
+            <Maximize2 className="size-4" />
+          </button>
+          <button
+            onClick={hangUp}
+            aria-label="End call"
+            className={cn(roundBtn, "size-9 shrink-0 bg-destructive text-destructive-foreground")}
+          >
+            <PhoneOff className="size-4" />
+          </button>
         </div>
       ) : (
-        /* Fullscreen Voice Call Screen */
-        <div className="fixed inset-0 z-50 flex flex-col bg-slate-950 text-white">
-          <div className="flex items-center justify-between p-4 z-10">
-            <button
-              onClick={onToggleMinimize}
-              className="rounded-full bg-white/10 p-2 text-rose-200 hover:bg-white/20 transition"
-              title="Minimize to chat"
-            >
-              <Minimize2 className="h-5 w-5" />
+        <div className="fixed inset-0 z-50 flex flex-col bg-dusk">
+          <div className="flex items-center justify-between p-4">
+            <button onClick={onToggleMinimize} aria-label="Back to chat" className={cn(roundBtn, "size-10 bg-secondary/70")}>
+              <ChevronDown className="size-5" />
             </button>
-            <span className="text-xs uppercase tracking-widest text-rose-300/60 font-semibold">Private Voice Line</span>
-            <div className="w-9" />
+            <span className="text-xs font-medium tracking-[0.25em] text-muted-foreground uppercase">Private line</span>
+            <div className="size-10" />
           </div>
 
-          {/* Voice Aura & Avatar */}
-          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-            <div className="relative flex items-center justify-center">
-              <div className="absolute h-48 w-48 rounded-full bg-rose-500/20 animate-ping" />
-              <div className="absolute h-36 w-36 rounded-full bg-pink-500/30 animate-pulse" />
-              <div className="relative h-28 w-28 rounded-full bg-linear-to-tr from-rose-500 to-pink-400 flex items-center justify-center text-5xl shadow-2xl border-4 border-rose-300/40">
-                {partnerName === 'Sidrah' ? '🌸' : '✨'}
+          <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+            <div className="relative grid size-56 place-items-center">
+              {(partnerSpeaking || !partnerHere) && (
+                <>
+                  <span className="absolute size-32 animate-aura rounded-full bg-primary/40" />
+                  <span className="absolute size-32 animate-aura rounded-full bg-primary/30 [animation-delay:1.2s]" />
+                </>
+              )}
+              <div className="relative grid size-32 place-items-center rounded-full bg-rose-glow text-6xl shadow-glow">
+                {partnerEmoji}
               </div>
             </div>
-
-            <h2 className="mt-8 text-2xl font-bold tracking-tight text-rose-100">{partnerName}</h2>
-            <div className="mt-2 flex items-center gap-2 rounded-full bg-rose-500/20 px-4 py-1 border border-rose-400/30">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-sm font-medium text-rose-200">
-                {remoteParticipant ? formatTime(callDuration) : 'Connecting audio line…'}
-              </span>
-            </div>
-            <p className="mt-3 text-xs text-rose-300/60">Crystal-clear private audio line ♡</p>
+            <h2 className="mt-4 font-display text-4xl font-semibold">{partnerName}</h2>
+            <p className="mt-2 text-base text-muted-foreground tabular-nums">{status}</p>
+            {needsTap && (
+              <button
+                onClick={() => void roomRef.current?.startAudio().then(() => setNeedsTap(false))}
+                className="mt-5 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-foreground"
+              >
+                Tap to hear {partnerName}
+              </button>
+            )}
           </div>
 
-          {/* Controls */}
-          <div className="flex items-center justify-around bg-slate-900/90 py-6 px-8 backdrop-blur-md border-t border-white/5">
-            <button
-              onClick={toggleMic}
-              className={`rounded-full p-4 transition ${isMuted ? 'bg-red-500/80 text-white' : 'bg-white/10 text-white'}`}
-            >
-              {isMuted ? <MicOff className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
-            </button>
-
-            <button
-              onClick={onEndCall}
-              className="rounded-full bg-red-600 p-5 text-white shadow-lg shadow-red-600/40 active:scale-95 transition"
-            >
-              <PhoneOff className="h-7 w-7" />
-            </button>
-
-            <button
-              onClick={toggleSpeaker}
-              className={`rounded-full p-4 transition ${isSpeakerMuted ? 'bg-red-500/80 text-white' : 'bg-white/10 text-white'}`}
-            >
-              {isSpeakerMuted ? <VolumeX className="h-6 w-6" /> : <Volume2 className="h-6 w-6" />}
-            </button>
+          <div className="flex items-end justify-center gap-8 px-8 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))]">
+            <CallControl label={muted ? "Unmute" : "Mute"} active={muted} onClick={toggleMic}>
+              {muted ? <MicOff className="size-6" /> : <Mic className="size-6" />}
+            </CallControl>
+            <div className="flex flex-col items-center gap-2">
+              <button
+                onClick={hangUp}
+                aria-label="End call"
+                className={cn(roundBtn, "size-20 bg-destructive text-destructive-foreground shadow-glow")}
+              >
+                <PhoneOff className="size-8" />
+              </button>
+              <span className="text-xs text-muted-foreground">End</span>
+            </div>
+            <CallControl label={soundOff ? "Sound off" : "Sound on"} active={soundOff} onClick={toggleSound}>
+              {soundOff ? <VolumeX className="size-6" /> : <Volume2 className="size-6" />}
+            </CallControl>
           </div>
         </div>
       )}
     </>
+  );
+}
+
+function CallControl(props: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <button
+        onClick={props.onClick}
+        aria-pressed={props.active}
+        className={cn(
+          "grid size-16 place-items-center rounded-full transition active:scale-95",
+          props.active ? "bg-foreground text-background" : "bg-secondary text-secondary-foreground",
+        )}
+      >
+        {props.children}
+      </button>
+      <span className="text-xs text-muted-foreground">{props.label}</span>
+    </div>
   );
 }

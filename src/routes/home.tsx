@@ -1,157 +1,191 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useServerFn } from '@tanstack/react-start';
-import { useEffect, useState } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { useAuth } from '@/hooks/use-auth';
-import { getCallToken } from '@/lib/livekit.functions';
-import { PreCallStudio } from '@/components/call/PreCallStudio';
-import { CallRoom } from '@/components/call/CallRoom';
-import { type FilterSettings } from '@/lib/filters/engine';
-import { Video, Phone, Heart, Sparkles, LogOut } from 'lucide-react';
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Heart, LogOut, Phone } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/use-auth";
+import { useMessages } from "@/hooks/use-messages";
+import { getCallToken } from "@/lib/livekit.functions";
+import { ChatPanel } from "@/components/chat/ChatPanel";
+import { IncomingCall } from "@/components/call/IncomingCall";
+import { formatDuration, VoiceCallRoom, type CallEndReason } from "@/components/call/VoiceCallRoom";
 
-export const Route = createFileRoute('/home')({
-  head: () => ({ meta: [{ title: 'Home · JUST US ♡' }, { name: 'robots', content: 'noindex' }] }),
+export const Route = createFileRoute("/home")({
+  head: () => ({ meta: [{ title: "Home · Just Us" }, { name: "robots", content: "noindex" }] }),
   component: Home,
 });
+
+// How long an unanswered call keeps ringing on the other phone.
+const RING_MS = 60_000;
+const emojiFor = (who: string) => (who === "Sidrah" ? "🌸" : "✨");
 
 function Home() {
   const navigate = useNavigate();
   const { session, loading, name } = useAuth();
+  const userId = session?.user.id;
+  const partnerName = name === "Priyanshu" ? "Sidrah" : "Priyanshu";
+  const { messages, loading: chatLoading, send } = useMessages(userId, name);
   const tokenFn = useServerFn(getCallToken);
 
-  const [inStudio, setInStudio] = useState(false);
-  const [inCall, setInCall] = useState(false);
-  const [callType, setCallType] = useState<'video' | 'voice'>('video');
-  const [livekitData, setLivekitData] = useState<{ token: string; url: string } | null>(null);
-  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
-  const [settings, setSettings] = useState<FilterSettings | undefined>(undefined);
-
-  const partnerName = name === 'Priyanshu' ? 'Sidrah' : 'Priyanshu';
+  const [call, setCall] = useState<{ token: string; url: string } | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  // The "called" notice this call belongs to, so older notices never end it.
+  const ringId = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!loading && !session) navigate({ to: '/' });
+    if (!loading && !session) void navigate({ to: "/" });
   }, [loading, session, navigate]);
 
-  async function handleStartVideoCall(stream: MediaStream, initialSettings: FilterSettings) {
-    setActiveStream(stream);
-    setSettings(initialSettings);
-    setInStudio(false);
-    setCallType('video');
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 2000);
+    return () => clearInterval(t);
+  }, []);
 
+  const lastCall = [...messages].reverse().find((m) => m.kind.startsWith("call"));
+  const incoming =
+    !call &&
+    lastCall?.kind === "call" &&
+    lastCall.sender_id !== userId &&
+    lastCall.id !== dismissed &&
+    now - Date.parse(lastCall.created_at) < RING_MS
+      ? lastCall
+      : null;
+
+  // The other side declined or hung up.
+  useEffect(() => {
+    if (!call || !lastCall || lastCall.sender_id === userId || lastCall.id === ringId.current) return;
+    if (lastCall.kind === "call_declined") {
+      toast(`${partnerName} can't talk right now`);
+      setCall(null);
+    } else if (lastCall.kind === "call_ended") {
+      setCall(null);
+    }
+  }, [call, lastCall, userId, partnerName]);
+
+  async function join(): Promise<boolean> {
     const res = await tokenFn();
-    if ('token' in res && res.url) {
-      setLivekitData({ token: res.token, url: res.url });
-      setInCall(true);
-    } else {
-      alert(res.error || 'Could not connect call');
+    if ("token" in res && res.url) {
+      setMinimized(false);
+      setCall({ token: res.token, url: res.url });
+      return true;
+    }
+    toast.error("error" in res ? res.error : "Could not connect the call");
+    return false;
+  }
+
+  async function startCall() {
+    if (call || connecting) return;
+    setConnecting(true);
+    try {
+      const row = await send.mutateAsync({ kind: "call", body: "Voice call" });
+      ringId.current = row.id;
+      if (!(await join())) await send.mutateAsync({ kind: "call_ended", body: "Didn't connect" });
+    } catch {
+      toast.error("Could not start the call");
+    } finally {
+      setConnecting(false);
     }
   }
 
-  async function handleStartVoiceCall() {
-    setCallType('voice');
-    const res = await tokenFn();
-    if ('token' in res && res.url) {
-      setLivekitData({ token: res.token, url: res.url });
-      setInCall(true);
-    } else {
-      alert(res.error || 'Could not connect voice call');
+  async function acceptCall(id: string) {
+    setConnecting(true);
+    ringId.current = id;
+    try {
+      if (await join()) setDismissed(id);
+    } catch {
+      toast.error("Could not connect the call");
+    } finally {
+      setConnecting(false);
     }
   }
 
-  function handleEndCall() {
-    setInCall(false);
-    setLivekitData(null);
-    activeStream?.getTracks().forEach((t) => t.stop());
-    setActiveStream(null);
+  function declineCall(id: string) {
+    setDismissed(id);
+    send.mutate({ kind: "call_declined", body: "Declined" });
   }
 
-  if (!session) return null;
+  function handleEnd(reason: CallEndReason, seconds: number) {
+    setCall(null);
+    if (reason === "hangup") send.mutate({ kind: "call_ended", body: seconds > 0 ? formatDuration(seconds) : "Cancelled" });
+    else if (reason === "no_answer") {
+      send.mutate({ kind: "call_ended", body: "No answer" });
+      toast(`${partnerName} didn't pick up`);
+    } else if (reason === "failed") toast.error("The call dropped");
+    else toast("Call ended");
+  }
+
+  if (!session || !userId) return <main className="min-h-dvh bg-dusk" />;
 
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-between bg-gradient-to-b from-rose-50 via-pink-100 to-rose-200 px-6 py-10 font-sans">
-      {/* Header */}
-      <header className="flex w-full max-w-sm items-center justify-between">
-        <div className="flex items-center gap-1.5 text-rose-500 font-bold tracking-tight text-xl">
-          <Heart className="h-5 w-5 fill-rose-500" />
-          <span>JUST US</span>
-        </div>
-        <button
-          onClick={() => supabase.auth.signOut()}
-          className="rounded-full bg-white/60 p-2 text-rose-400 backdrop-blur-sm hover:text-rose-600 transition"
-          title="Sign out"
-        >
-          <LogOut className="h-4 w-4" />
-        </button>
-      </header>
+    <main className="bg-dusk">
+      <div className="mx-auto flex h-dvh max-w-md flex-col gap-3 px-3 pt-4 pb-3">
+        <header className="flex items-center justify-between px-1">
+          <div className="flex items-center gap-2">
+            <Heart className="size-5 fill-primary text-primary" />
+            <span className="font-display text-xl font-semibold">Just Us</span>
+          </div>
+          <button
+            onClick={() => void supabase.auth.signOut()}
+            aria-label="Sign out"
+            className="grid size-10 place-items-center rounded-full bg-secondary/70 text-muted-foreground transition hover:text-foreground"
+          >
+            <LogOut className="size-4" />
+          </button>
+        </header>
 
-      {/* Couple Profile Card & Actions */}
-      <div className="w-full max-w-sm space-y-4 my-auto">
-        <div className="rounded-3xl bg-white/70 p-6 shadow-xl backdrop-blur-md border border-white/50 text-center">
-          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-linear-to-tr from-rose-400 to-pink-300 text-3xl shadow-md text-white">
-            {name === 'Sidrah' ? '🌸' : '✨'}
+        <section className="flex items-center gap-3 rounded-3xl border border-border bg-card/80 p-3 backdrop-blur-md">
+          <div className="grid size-14 shrink-0 place-items-center rounded-full bg-rose-glow text-3xl">
+            {emojiFor(partnerName)}
           </div>
-          <h2 className="mt-3 text-2xl font-bold text-rose-700">{name} & {partnerName}</h2>
-          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-100/80 px-3 py-1 text-xs font-semibold text-emerald-700">
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Private Line Active</span>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-display text-2xl leading-tight font-semibold">{partnerName}</h1>
+            <p className="truncate text-sm text-muted-foreground">
+              {call ? "On the line with you" : `Hi ${name}, tap to call`}
+            </p>
           </div>
-        </div>
+          <button
+            onClick={() => (call ? setMinimized(false) : void startCall())}
+            disabled={connecting}
+            className="flex shrink-0 items-center gap-2 rounded-full bg-rose-glow px-5 py-3.5 font-semibold text-primary-foreground shadow-glow transition active:scale-95 disabled:opacity-60"
+          >
+            <Phone className="size-5" />
+            {call ? "Open" : connecting ? "Calling…" : "Call"}
+          </button>
+        </section>
 
-        {/* Video Call Trigger */}
-        <button
-          onClick={() => setInStudio(true)}
-          className="group relative w-full overflow-hidden rounded-3xl bg-linear-to-r from-rose-500 to-pink-500 p-5 text-white shadow-xl shadow-rose-500/25 transition active:scale-[0.98]"
-        >
-          <div className="flex items-center justify-center gap-3 font-semibold text-lg">
-            <Video className="h-6 w-6" />
-            <span>Video Call {partnerName} ♡</span>
-          </div>
-          <p className="mt-1 text-center text-xs text-rose-100 flex items-center justify-center gap-1">
-            <Sparkles className="h-3 w-3" /> Doll Glam & Beauty Studio
-          </p>
-        </button>
-
-        {/* Voice Call Trigger */}
-        <button
-          onClick={handleStartVoiceCall}
-          className="group relative w-full overflow-hidden rounded-3xl bg-white/80 p-4 text-rose-600 shadow-md backdrop-blur-md border border-white/60 transition active:scale-[0.98] hover:bg-white"
-        >
-          <div className="flex items-center justify-center gap-3 font-semibold text-base">
-            <Phone className="h-5 w-5 text-rose-500" />
-            <span>Voice Call {partnerName} ♡</span>
-          </div>
-          <p className="mt-0.5 text-center text-xs text-rose-400">
-            Audio-only crystal clear line
-          </p>
-        </button>
+        <ChatPanel
+          messages={messages}
+          loading={chatLoading}
+          userId={userId}
+          onSend={(body) => send.mutateAsync({ body })}
+        />
       </div>
 
-      {/* Footer */}
-      <footer className="text-xs text-rose-400 font-medium">
-        Private line strictly for {name} & {partnerName} ♡
-      </footer>
-
-      {/* Pre-Call Studio Overlay */}
-      {inStudio && (
-        <PreCallStudio
+      {incoming && (
+        <IncomingCall
           partnerName={partnerName}
-          onStartCall={handleStartVideoCall}
-          onCancel={() => setInStudio(false)}
+          partnerEmoji={emojiFor(partnerName)}
+          busy={connecting}
+          onAccept={() => void acceptCall(incoming.id)}
+          onDecline={() => declineCall(incoming.id)}
         />
       )}
 
-      {/* Active Call Room (Video or Voice) */}
-      {inCall && livekitData && (
-        <CallRoom
-          token={livekitData.token}
-          serverUrl={livekitData.url}
-          initialStream={activeStream}
-          initialSettings={settings}
+      {call && (
+        <VoiceCallRoom
+          token={call.token}
+          serverUrl={call.url}
           partnerName={partnerName}
-          callType={callType}
-          onEndCall={handleEndCall}
+          partnerEmoji={emojiFor(partnerName)}
+          minimized={minimized}
+          onToggleMinimize={() => setMinimized((v) => !v)}
+          onEnd={handleEnd}
         />
       )}
     </main>
   );
-          }
+}

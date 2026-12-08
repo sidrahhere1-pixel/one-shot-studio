@@ -33,3 +33,6 @@ use the editor.
 - Sign-in uses two fixed accounts (src/lib/accounts.ts); accounts are created server-side on first sign-in. Why: the app is for exactly two people.
 - LiveKit tokens are minted only in src/lib/livekit.server.ts behind requireSupabaseAuth. Why: keep the API secret server-side.
 - Empty folders hold a .gitkeep so they survive in git until filled.
+- Chat, helper replies and call notices (ring, decline, end) are all rows in public.messages, told apart by `kind`; ringing is derived from the latest call notice. Why: one live feed keeps both phones in sync without a second signalling channel.
+- Model calls live only in src/lib/companion.server.ts; the coin toss is drawn on the server, not by the model. Why: keep the key server-side and the toss fair.
+- Colors, gradients and fonts are tokens in src/styles.css (single dark "dusk" theme); components use no raw color classes.
